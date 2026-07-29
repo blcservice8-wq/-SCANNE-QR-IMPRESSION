@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Scan & Imprime — Ticket d'impression</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<style>
+  :root{
+    --paper:#F6F1E5;
+    --paper-2:#EDE6D6;
+    --ink:#17213A;
+    --ink-soft:#5B6478;
+    --line:rgba(23,33,58,.18);
+    --wave:#0FA9B8;
+    --wave-dark:#0B7E8A;
+    --stamp:#C1440E;
+    --ok:#2E7D4F;
+    --radius:14px;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0;
+    font-family:'Inter',sans-serif;
+    background:
+      radial-gradient(circle at 1px 1px, rgba(23,33,58,.06) 1px, transparent 0) 0 0/16px 16px,
+      var(--paper);
+    color:var(--ink);
+    min-height:100vh;
+    padding:28px 16px 60px;
+  }
+  h1,h2,h3{font-family:'Space Grotesk',sans-serif; margin:0;}
+  .mono{font-family:'IBM Plex Mono',monospace;}
+  .wrap{max-width:480px;margin:0 auto;}
+  .wrap.wide{max-width:680px;}
+
+  header.top{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:22px;}
+  header.top .brand{font-size:20px;font-weight:700;letter-spacing:.2px;}
+  header.top .brand span{color:var(--stamp);}
+  header.top .tag{font-size:11px;color:var(--ink-soft);text-transform:uppercase;letter-spacing:1.5px;}
+
+  /* Ticket card — perforated look, signature element */
+  .ticket{
+    background:#FFFDF8;
+    border:1px solid var(--line);
+    border-radius:var(--radius);
+    box-shadow:0 1px 0 rgba(23,33,58,.04), 0 12px 24px -16px rgba(23,33,58,.35);
+    position:relative;
+    padding:26px 24px;
+    margin-bottom:18px;
+    animation:rise .5s ease both;
+  }
+  @keyframes rise{from{opacity:0;transform:translateY(10px);}to{opacity:1;transform:translateY(0);}}
+  .perf{
+    position:relative;
+    height:0;
+    border-top:2px dashed var(--line);
+    margin:22px -24px;
+  }
+  .perf::before,.perf::after{
+    content:"";
+    position:absolute; top:-9px;
+    width:18px;height:18px;border-radius:50%;
+    background:var(--paper);
+    border:1px solid var(--line);
+  }
+  .perf::before{left:-9px;}
+  .perf::after{right:-9px;}
+
+  .ticket-code{
+    display:inline-block;
+    font-size:13px;
+    letter-spacing:2px;
+    background:var(--ink);
+    color:var(--paper);
+    padding:5px 10px;
+    border-radius:6px;
+  }
+  .row{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:8px 0;}
+  .row .k{color:var(--ink-soft);font-size:13.5px;}
+  .row .v{font-weight:600;font-size:13.5px;text-align:right;}
+
+  .status-log{margin-top:6px;}
+  .status-item{
+    display:flex;gap:10px;align-items:flex-start;
+    padding:9px 0;
+    font-size:13.5px;
+    border-bottom:1px dotted var(--line);
+  }
+  .status-item:last-child{border-bottom:none;}
+  .dot{width:8px;height:8px;border-radius:50%;margin-top:5px;flex:none;background:var(--line);}
+  .dot.done{background:var(--ok);}
+  .dot.now{background:var(--stamp);box-shadow:0 0 0 4px rgba(193,68,14,.15);}
+  .status-item .t{color:var(--ink-soft);font-size:11.5px;margin-left:auto;white-space:nowrap;}
+
+  .qr-holder{
+    display:flex;align-items:center;justify-content:center;
+    background:#fff;border:1px solid var(--line);border-radius:10px;
+    padding:18px; margin:16px 0;
+  }
+  .qr-holder.waiting{animation:pulse 2.2s ease-in-out infinite;}
+  @keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(15,169,184,.25);}50%{box-shadow:0 0 0 10px rgba(15,169,184,0);}}
+
+  label.field{display:block;font-size:12.5px;color:var(--ink-soft);margin:14px 0 6px;text-transform:uppercase;letter-spacing:1px;}
+  input[type=text], input[type=number]{
+    width:100%; padding:11px 12px; border:1px solid var(--line); border-radius:8px;
+    font-family:'IBM Plex Mono',monospace; font-size:14px; background:#fff; color:var(--ink);
+  }
+  input[type=file]{width:100%;font-size:13.5px;}
+
+  .toggle{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;}
+  .toggle button{
+    flex:1; padding:11px; border:none; background:#fff; cursor:pointer;
+    font-family:'Inter',sans-serif; font-weight:600; font-size:13.5px; color:var(--ink-soft);
+    border-right:1px solid var(--line);
+  }
+  .toggle button:last-child{border-right:none;}
+  .toggle button.active{background:var(--ink);color:var(--paper);}
+
+  .btn{
+    display:inline-flex;align-items:center;justify-content:center;gap:8px;
+    width:100%; padding:13px 16px; border:none; border-radius:9px; cursor:pointer;
+    font-family:'Space Grotesk',sans-serif; font-weight:600; font-size:14.5px;
+    margin-top:14px; transition:transform .15s ease, filter .15s ease;
+  }
+  .btn:active{transform:scale(.98);}
+  .btn:disabled{opacity:.4;cursor:not-allowed;}
+  .btn-primary{background:var(--ink);color:var(--paper);}
+  .btn-primary:hover:not(:disabled){filter:brightness(1.15);}
+  .btn-wave{background:var(--wave);color:#fff;}
+  .btn-wave:hover:not(:disabled){background:var(--wave-dark);}
+  .btn-ghost{background:transparent;border:1px solid var(--line);color:var(--ink);}
+  .btn-stamp{background:var(--stamp);color:#fff;}
+
+  .cost-box{
+    background:var(--paper-2);border:1px dashed var(--stamp);
+    border-radius:10px; padding:14px 16px; margin-top:14px;
+  }
+  .cost-box .total{font-size:26px;font-weight:700;font-family:'Space Grotesk',sans-serif;color:var(--stamp);}
+
+  .note{font-size:12px;color:var(--ink-soft);line-height:1.5;margin-top:10px;}
+  .stamp-mark{
+    display:inline-block; border:2px solid var(--ok); color:var(--ok);
+    font-family:'Space Grotesk',sans-serif; font-weight:700; font-size:12px;
+    padding:3px 8px; border-radius:6px; transform:rotate(-4deg); letter-spacing:1px;
+  }
+  a.filelink{color:var(--wave-dark);font-weight:600;}
+  .switch-role{text-align:center;margin-top:8px;}
+  .switch-role a{color:var(--ink-soft);font-size:12px;text-decoration:underline;}
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<script>
+/* ---------------------------------------------------------------
+   ÉTAT & UTILITAIRES
+--------------------------------------------------------------- */
+const params = new URLSearchParams(location.search);
+const isClient = params.get('role') === 'client';
+let sessionId = params.get('session');
+
+function genId(){
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let s = '';
+  for(let i=0;i<6;i++) s += chars[Math.floor(Math.random()*chars.length)];
+  return s;
+}
+if(!sessionId) sessionId = genId();
+
+const PRICE_BW = 100;
+const PRICE_COLOR = 200;
+
+/* ==== FIREBASE — À REMPLIR avec ta config (console Firebase > Paramètres du projet) ==== */
+const firebaseConfig = {
+  apiKey: "COLLE_TA_CLE_API_ICI",
+  authDomain: "TON_PROJET.firebaseapp.com",
+  projectId: "TON_PROJET",
+  storageBucket: "TON_PROJET.appspot.com",
+  messagingSenderId: "000000000000",
+  appId: "1:000000000000:web:xxxxxxxxxxxxxxxx"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.firestore();
+db.settings({ experimentalForceLongPolling: true });
+const COLLECTION = "scanimprime_kv";
+
+/* Stockage réel via Firestore (accessible PC + téléphone, partout, internet requis) */
+async function storageGet(key, shared){
+  try{
+    const snap = await db.collection(COLLECTION).doc(key).get();
+    if(!snap.exists) return null;
+    return snap.data().value ?? null;
+  }catch(e){ console.error('storage get error', e); return null; }
+}
+async function storageSet(key, value, shared){
+  try{
+    await db.collection(COLLECTION).doc(key).set({ value, updatedAt: Date.now() });
+    return true;
+  }catch(e){ console.error('storage set error', e); return null; }
+}
+
+function buildClientUrl(waveLink){
+  const url = new URL(location.href);
+  url.search = '';
+  url.searchParams.set('session', sessionId);
+  url.searchParams.set('role', 'client');
+  if(waveLink) url.searchParams.set('wave', waveLink);
+  return url.toString();
+}
+
+function fmtTime(){
+  const d = new Date();
+  return d.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});
+}
+
+/* ---------------------------------------------------------------
+   COMPTAGE DE PAGES
+--------------------------------------------------------------- */
+async function countPages(file){
+  const ext = file.name.split('.').pop().toLowerCase();
+  const buf = await file.arrayBuffer();
+
+  if(ext === 'pdf'){
+    try{
+      pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+      const doc = await pdfjsLib.getDocument({data: buf}).promise;
+      return {pages: doc.numPages, estimated:false};
+    }catch(e){ return {pages:1, estimated:true}; }
+  }
+  if(['jpg','jpeg','png','webp','gif','bmp'].includes(ext)){
+    return {pages:1, estimated:false};
+  }
+  if(ext === 'pptx'){
+    try{
+      const zip = await JSZip.loadAsync(buf);
+      const slides = Object.keys(zip.files).filter(n => /^ppt\/slides\/slide\d+\.xml$/.test(n));
+      return {pages: slides.length || 1, estimated:false};
+    }catch(e){ return {pages:1, estimated:true}; }
+  }
+  if(ext === 'docx'){
+    try{
+      const zip = await JSZip.loadAsync(buf);
+      const appXml = await zip.file('docProps/app.xml')?.async('string');
+      if(appXml){
+        const m = appXml.match(/<Pages>(\d+)<\/Pages>/);
+        if(m) return {pages: parseInt(m[1],10), estimated:false};
+        const w = appXml.match(/<Words>(\d+)<\/Words>/);
+        if(w) return {pages: Math.max(1, Math.round(parseInt(w[1],10)/400)), estimated:true};
+      }
+      return {pages:1, estimated:true};
+    }catch(e){ return {pages:1, estimated:true}; }
+  }
+  if(ext === 'xlsx'){
+    try{
+      const zip = await JSZip.loadAsync(buf);
+      const wb = await zip.file('xl/workbook.xml')?.async('string');
+      const count = wb ? (wb.match(/<sheet /g)||[]).length : 1;
+      return {pages: Math.max(1,count), estimated:true};
+    }catch(e){ return {pages:1, estimated:true}; }
+  }
+  return {pages:1, estimated:true};
+}
+
+function arrayBufferToBase64(buf){
+  let binary = '';
+  const bytes = new Uint8Array(buf);
+  const chunk = 0x8000;
+  for(let i=0;i<bytes.length;i+=chunk){
+    binary += String.fromCharCode.apply(null, bytes.subarray(i,i+chunk));
+  }
+  return btoa(binary);
+}
+
+/* =================================================================
+   VUE PC (HÔTE) — génère le QR, attend le document
+================================================================= */
+function renderHost(){
+  const app = document.getElementById('app');
+  app.innerHTML = `
+    <div class="wrap">
+      <header class="top">
+        <div class="brand">Scan<span>&</span>Imprime</div>
+        <div class="tag">Poste PC</div>
+      </header>
+
+      <div class="ticket">
+        <div class="ticket-code mono">TICKET #${sessionId}</div>
+        <h2 style="margin-top:12px;font-size:19px;">Scannez pour envoyer un document</h2>
+        <p class="note">Ouvrez l'appareil photo de votre téléphone et visez le code ci-dessous. Le téléphone et ce PC doivent être connectés au même compte Claude pour que la liaison fonctionne.</p>
+        <div id="qrbox" class="qr-holder waiting"></div>
+        <p class="note mono" id="qrLinkPreview" style="word-break:break-all;"></p>
+        <p class="note">Le téléphone peut scanner depuis n'importe où (Wi-Fi ou données mobiles), pas besoin d'être sur le même réseau.</p>
+
+        <label class="field">Lien de paiement Wave Business (optionnel)</label>
+        <input id="waveInput" type="text" placeholder="https://pay.wave.com/m/M_xxxxxxxx/c/sn/">
+        <p class="note">Collez ici le lien marchand Wave Business affiché dans votre appli Wave (Paramètres → Recevoir un paiement). Il sera encodé dans le QR pour que le téléphone puisse générer le montant exact à payer.</p>
+
+        <div class="perf"></div>
+
+        <h3 style="font-size:14px;margin-bottom:8px;">Suivi du ticket</h3>
+        <div id="log" class="status-log"></div>
+      </div>
+
+      <div id="resultZone"></div>
+
+      <div class="switch-role">
+        <a href="?" onclick="location.href='${location.pathname}';return false;">Générer un nouveau ticket</a>
+      </div>
+    </div>
+  `;
+
+  // QR généré une fois que le lien wave éventuel est renseigné
+  const waveInput = document.getElementById('waveInput');
+  storageGet('config:wave_link', false).then(v => { if(v){ waveInput.value = v; drawQr(); }});
+
+  function drawQr(){
+    document.getElementById('qrbox').innerHTML = '';
+    const target = buildClientUrl(waveInput.value.trim());
+    new QRCode(document.getElementById('qrbox'), {
+      text: target,
+      width: 190, height: 190,
+      colorDark: '#17213A', colorLight: '#ffffff'
+    });
+    document.getElementById('qrLinkPreview').textContent = target;
+  }
+  drawQr();
+  waveInput.addEventListener('change', ()=>{
+    storageSet('config:wave_link', waveInput.value.trim(), false);
+    drawQr();
+  });
+
+  const steps = [
+    {key:'waiting', label:'En attente du scan par le téléphone'},
+    {key:'connected', label:'Téléphone connecté au ticket'},
+    {key:'uploaded', label:'Document reçu, en attente de paiement'},
+    {key:'sent', label:'Paiement validé — document transmis'}
+  ];
+  let lastStatus = 'waiting';
+  let logHistory = [{key:'waiting', time: fmtTime()}];
+
+  function renderLog(){
+    const log = document.getElementById('log');
+    log.innerHTML = steps.map(s => {
+      const entry = logHistory.find(h=>h.key===s.key);
+      const done = !!entry;
+      const isCurrent = s.key === lastStatus;
+      return `<div class="status-item">
+        <span class="dot ${done?'done':''} ${isCurrent && done ? 'now':''}"></span>
+        <span>${s.label}</span>
+        ${entry ? `<span class="t">${entry.time}</span>` : ''}
+      </div>`;
+    }).join('');
+  }
+  renderLog();
+
+  async function poll(){
+    const raw = await storageGet(`job:${sessionId}`, true);
+    if(raw){
+      let job;
+      try{ job = JSON.parse(raw); }catch(e){ job = null; }
+      if(job && job.status !== lastStatus){
+        lastStatus = job.status;
+        if(!logHistory.find(h=>h.key===job.status)){
+          logHistory.push({key:job.status, time: fmtTime()});
+        }
+        document.getElementById('qrbox').classList.remove('waiting');
+        renderLog();
+      }
+      if(job && job.status === 'uploaded'){
+        showPending(job);
+      }
+      if(job && job.status === 'sent'){
+        showResult(job);
+      }
+    }
+    setTimeout(poll, 2000);
+  }
+  poll();
+
+  function showPending(job){
+    document.getElementById('resultZone').innerHTML = `
+      <div class="ticket">
+        <h3 style="font-size:14px;">Document en attente de paiement</h3>
+        <div class="row"><span class="k">Fichier</span><span class="v">${job.fileName}</span></div>
+        <div class="row"><span class="k">Pages</span><span class="v">${job.pages}</span></div>
+        <div class="row"><span class="k">Mode</span><span class="v">${job.colorMode === 'couleur' ? 'Couleur' : 'Noir & blanc'}</span></div>
+        <div class="cost-box"><div class="k" style="font-size:12.5px;color:var(--ink-soft);">Montant attendu</div><div class="total">${job.cost} F</div></div>
+      </div>`;
+  }
+
+  function showResult(job){
+    const mime = job.fileMime || 'application/octet-stream';
+    document.getElementById('resultZone').innerHTML = `
+      <div class="ticket">
+        <span class="stamp-mark">PAYÉ ✓</span>
+        <h3 style="font-size:15px;margin-top:10px;">${job.fileName}</h3>
+        <div class="row"><span class="k">Pages</span><span class="v">${job.pages}</span></div>
+        <div class="row"><span class="k">Mode</span><span class="v">${job.colorMode === 'couleur' ? 'Couleur' : 'Noir & blanc'}</span></div>
+        <div class="row"><span class="k">Montant réglé</span><span class="v">${job.cost} F</span></div>
+        <button class="btn btn-primary" id="printBtn">Ouvrir / Imprimer le document</button>
+        <p class="note">Le document s'ouvrira dans un nouvel onglet. Utilisez Ctrl+P (ou Cmd+P) pour lancer l'impression depuis votre imprimante.</p>
+      </div>`;
+    document.getElementById('printBtn').onclick = () => {
+      const byteChars = atob(job.fileData);
+      const byteNumbers = new Array(byteChars.length);
+      for(let i=0;i<byteChars.length;i++) byteNumbers[i] = byteChars.charCodeAt(i);
+      const blob = new Blob([new Uint8Array(byteNumbers)], {type: mime});
+      const url = URL.createObjectURL(blob);
+      const w = window.open(url, '_blank');
+      if(mime === 'application/pdf' && w){
+        setTimeout(()=>{ try{ w.print(); }catch(e){} }, 800);
+      }
+    };
+  }
+}
+
+/* =================================================================
+   VUE TÉLÉPHONE (CLIENT) — envoie le document
+================================================================= */
+function renderClient(){
+  const waveLink = params.get('wave') || '';
+  let selectedFile = null;
+  let pageInfo = {pages:1, estimated:false};
+  let colorMode = 'nb';
+
+  const app = document.getElementById('app');
+  app.innerHTML = `
+    <div class="wrap">
+      <header class="top">
+        <div class="brand">Scan<span>&</span>Imprime</div>
+        <div class="tag">Téléphone</div>
+      </header>
+
+      <div class="ticket">
+        <div class="ticket-code mono">TICKET #${sessionId}</div>
+        <h2 style="margin-top:12px;font-size:19px;">Envoyer un document au PC</h2>
+        <p class="note">Choisissez un fichier PDF, Word, Excel, PowerPoint ou une photo. Le nombre de pages est détecté automatiquement (modifiable si besoin).</p>
+
+        <label class="field">Document</label>
+        <input id="fileInput" type="file" accept=".pdf,.docx,.doc,.pptx,.ppt,.xlsx,.xls,.jpg,.jpeg,.png,.webp">
+
+        <div id="detailsZone" style="display:none;">
+          <label class="field">Nombre de pages</label>
+          <input id="pagesInput" type="number" min="1" value="1">
+          <p id="estimateNote" class="note"></p>
+
+          <label class="field">Type d'impression</label>
+          <div class="toggle">
+            <button id="btnNb" class="active">Noir & blanc — ${PRICE_BW} F/page</button>
+            <button id="btnColor">Couleur — ${PRICE_COLOR} F/page</button>
+          </div>
+
+          <div class="cost-box">
+            <div style="font-size:12.5px;color:var(--ink-soft);">Total à payer</div>
+            <div class="total" id="totalCost">0 F</div>
+          </div>
+
+          <div class="perf"></div>
+
+          <label class="field">Paiement Wave Business</label>
+          <p class="note" id="waveNote"></p>
+          <button class="btn btn-wave" id="payBtn">Payer avec Wave</button>
+          <button class="btn btn-stamp" id="sendBtn" disabled>J'ai payé — Envoyer au PC</button>
+          <p class="note">Après paiement dans l'appli Wave, revenez ici et appuyez sur « Envoyer au PC ». Cette étape confirme manuellement le paiement (aucune vérification automatique n'est faite dans cette version démonstrative).</p>
+        </div>
+      </div>
+
+      <div id="sentZone"></div>
+    </div>
+  `;
+
+  // Signale la connexion au PC
+  storageSet(`job:${sessionId}`, JSON.stringify({status:'connected', time: fmtTime()}), true);
+
+  const fileInput = document.getElementById('fileInput');
+  const detailsZone = document.getElementById('detailsZone');
+  const pagesInput = document.getElementById('pagesInput');
+  const btnNb = document.getElementById('btnNb');
+  const btnColor = document.getElementById('btnColor');
+  const totalCost = document.getElementById('totalCost');
+  const waveNote = document.getElementById('waveNote');
+  const payBtn = document.getElementById('payBtn');
+  const sendBtn = document.getElementById('sendBtn');
+  const estimateNote = document.getElementById('estimateNote');
+
+  waveNote.textContent = waveLink
+    ? 'Un lien de paiement Wave Business a été fourni par le PC.'
+    : "Aucun lien Wave Business n'a été configuré côté PC : le bouton Payer ouvrira quand même Wave, sans montant pré-rempli.";
+
+  function updateCost(){
+    const pages = Math.max(1, parseInt(pagesInput.value || '1', 10));
+    const price = colorMode === 'couleur' ? PRICE_COLOR : PRICE_BW;
+    totalCost.textContent = (pages * price) + ' F';
+  }
+
+  fileInput.addEventListener('change', async () => {
+    if(!fileInput.files.length) return;
+    selectedFile = fileInput.files[0];
+    detailsZone.style.display = 'block';
+    estimateNote.textContent = 'Analyse du document…';
+    pageInfo = await countPages(selectedFile);
+    pagesInput.value = pageInfo.pages;
+    estimateNote.textContent = pageInfo.estimated
+      ? 'Estimation automatique — vérifiez et corrigez si besoin.'
+      : 'Nombre de pages détecté automatiquement.';
+    updateCost();
+    sendBtn.disabled = true;
+  });
+
+  pagesInput.addEventListener('input', updateCost);
+  btnNb.addEventListener('click', ()=>{ colorMode='nb'; btnNb.classList.add('active'); btnColor.classList.remove('active'); updateCost(); });
+  btnColor.addEventListener('click', ()=>{ colorMode='couleur'; btnColor.classList.add('active'); btnNb.classList.remove('active'); updateCost(); });
+
+  payBtn.addEventListener('click', async () => {
+    const pages = Math.max(1, parseInt(pagesInput.value || '1', 10));
+    const price = colorMode === 'couleur' ? PRICE_COLOR : PRICE_BW;
+    const cost = pages * price;
+    let target = waveLink || 'https://wave.com';
+    try{
+      const u = new URL(waveLink);
+      u.searchParams.set('amount', cost);
+      target = u.toString();
+    }catch(e){ /* lien vide ou invalide, on garde le fallback */ }
+
+    await storageSet(`job:${sessionId}`, JSON.stringify({
+      status:'uploaded', fileName:selectedFile.name, pages, colorMode, cost, time: fmtTime()
+    }), true);
+
+    window.open(target, '_blank');
+    sendBtn.disabled = false;
+  });
+
+  sendBtn.addEventListener('click', async () => {
+    sendBtn.disabled = true;
+    sendBtn.textContent = 'Envoi en cours…';
+    const pages = Math.max(1, parseInt(pagesInput.value || '1', 10));
+    const price = colorMode === 'couleur' ? PRICE_COLOR : PRICE_BW;
+    const cost = pages * price;
+    const buf = await selectedFile.arrayBuffer();
+    const b64 = arrayBufferToBase64(buf);
+
+    if(b64.length > 650 * 1024){
+      alert("Fichier trop volumineux pour Firestore (limite ≈ 650 Ko encodé, soit ~450 Ko réel). Compressez le fichier ou envoyez une photo plus légère.");
+      sendBtn.disabled = false;
+      sendBtn.textContent = "J'ai payé — Envoyer au PC";
+      return;
+    }
+
+    const result = await storageSet(`job:${sessionId}`, JSON.stringify({
+      status:'sent',
+      fileName: selectedFile.name,
+      fileMime: selectedFile.type || 'application/octet-stream',
+      pages, colorMode, cost,
+      fileData: b64,
+      time: fmtTime()
+    }), true);
+
+    if(result){
+      document.getElementById('sentZone').innerHTML = `
+        <div class="ticket">
+          <span class="stamp-mark">ENVOYÉ ✓</span>
+          <h3 style="margin-top:10px;">Document transmis au PC</h3>
+          <p class="note">Le PC affichera le document et pourra lancer l'impression. Vous pouvez fermer cette page.</p>
+        </div>`;
+    }else{
+      alert("Échec de l'envoi. Vérifiez votre connexion et réessayez.");
+      sendBtn.disabled = false;
+      sendBtn.textContent = "J'ai payé — Envoyer au PC";
+    }
+  });
+}
+
+isClient ? renderClient() : renderHost();
+</script>
+</body>
+</html>
